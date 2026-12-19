@@ -6,6 +6,7 @@ import {
   resolveStudentDetailsByEmail,
   upsertStudentProfileCache,
 } from "@/lib/student-details-sync";
+import { getPublicAppOrigin } from "@/lib/public-origin";
 
 const DEFAULT_TRUSTED_DOMAINS = ["krmangalam.edu.in", "krmu.edu.in"];
 
@@ -33,7 +34,8 @@ type ExistingUser = {
 };
 
 function isSameOriginMutation(req: Request): boolean {
-  const expectedOrigin = new URL(req.url).origin;
+  const expectedOrigin = getPublicAppOrigin(req);
+  if (!expectedOrigin) return false;
 
   const origin = req.headers.get("origin");
   if (origin) {
@@ -53,8 +55,8 @@ function isSameOriginMutation(req: Request): boolean {
     }
   }
 
-  // If neither header exists, fail closed for this mutating route.
-  return false;
+  // Same-origin browser requests may omit Origin and Referer in some navigation flows.
+  return req.headers.get("sec-fetch-site") === "same-origin";
 }
 
 /**

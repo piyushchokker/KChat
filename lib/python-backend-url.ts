@@ -6,8 +6,12 @@ function validateBackendUrl(raw: string | undefined): URL | null {
     const url = new URL(raw.trim());
     const hostname = url.hostname.toLowerCase();
     const isLoopback = ["localhost", "127.0.0.1", "::1", "[::1]"].includes(hostname);
+    const isRailwayPrivate = hostname.endsWith(".railway.internal");
     if (url.username || url.password || url.search || url.hash) return null;
-    if (url.protocol !== "https:" && !(url.protocol === "http:" && isLoopback && process.env.NODE_ENV !== "production")) {
+    if (
+      url.protocol !== "https:" &&
+      !(url.protocol === "http:" && (isRailwayPrivate || (isLoopback && process.env.NODE_ENV !== "production")))
+    ) {
       return null;
     }
     return url;
@@ -16,7 +20,7 @@ function validateBackendUrl(raw: string | undefined): URL | null {
   }
 }
 
-/** Validated server-to-server origin. Never forward bearer tokens over HTTP. */
+/** Validated server-to-server origin; HTTP is allowed only on loopback or Railway private networking. */
 export function getPythonBackendBaseUrl(): string | null {
   const url = validateBackendUrl(process.env.PYTHON_BACKEND_URL);
   return url ? url.toString().replace(/\/+$/, "") : null;

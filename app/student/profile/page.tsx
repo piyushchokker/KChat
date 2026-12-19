@@ -9,9 +9,10 @@ type StudentProfileRow = {
   name: string;
   email: string;
   roll_number: string | null;
-  course: string | null;
-  school: string | null;
-  program: string | null;
+  course_code: string | null;
+  school_code: string | null;
+  courses: { name: string } | null;
+  schools: { name: string } | null;
   image_url: string | null;
   is_allowed: boolean;
 };
@@ -65,7 +66,7 @@ export default async function StudentProfilePage() {
     const { data: byAuthId } = await admin
       .from("users")
       .select(
-        "id, name, email, roll_number, course, school, program, image_url, is_allowed"
+        "id, name, email, roll_number, course_code, school_code, courses(name), schools(name), image_url, is_allowed"
       )
       .eq("auth_id", authUser.id)
       .maybeSingle<StudentProfileRow>();
@@ -76,7 +77,7 @@ export default async function StudentProfilePage() {
       const { data: byEmail } = await admin
         .from("users")
         .select(
-          "id, name, email, roll_number, course, school, program, image_url, is_allowed"
+          "id, name, email, roll_number, course_code, school_code, courses(name), schools(name), image_url, is_allowed"
         )
         .ilike("email", exactEmailPattern(email))
         .maybeSingle<StudentProfileRow>();
@@ -100,7 +101,7 @@ export default async function StudentProfilePage() {
           roll_number: fallbackRollNumber,
         })
         .select(
-          "id, name, email, roll_number, course, school, program, image_url, is_allowed"
+          "id, name, email, roll_number, course_code, school_code, courses(name), schools(name), image_url, is_allowed"
         )
         .single<StudentProfileRow>();
 
@@ -162,13 +163,13 @@ export default async function StudentProfilePage() {
               <div className="grid items-start gap-2 rounded-xl border border-white/70 bg-white/85 px-4 py-3 shadow-sm dark:border-zinc-700 dark:bg-zinc-900/80 sm:grid-cols-[180px_minmax(0,1fr)] sm:gap-4">
                 <p className="text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-zinc-400">Course</p>
                 <p className="text-sm font-medium text-gray-900 dark:text-zinc-100">
-                  {toDisplayValue(profile?.course ?? profile?.program)}
+                  {toDisplayValue(profile?.courses?.name ?? profile?.course_code)}
                 </p>
               </div>
               <div className="grid items-start gap-2 rounded-xl border border-white/70 bg-white/85 px-4 py-3 shadow-sm dark:border-zinc-700 dark:bg-zinc-900/80 sm:grid-cols-[180px_minmax(0,1fr)] sm:gap-4">
                 <p className="text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-zinc-400">School</p>
                 <p className="text-sm font-medium text-gray-900 dark:text-zinc-100">
-                  {toDisplayValue(profile?.school)}
+                  {toDisplayValue(profile?.schools?.name ?? profile?.school_code)}
                 </p>
               </div>
             </div>

@@ -8,7 +8,7 @@ function sanitizeSearch(value: string): string {
 /**
  * GET /api/admin/students
  *
- * Admin-only endpoint to list students.
+ * Admin-only endpoint to list application users.
  */
 export async function GET(req: Request) {
   const supabase = await createServerClient();
@@ -40,7 +40,6 @@ export async function GET(req: Request) {
     .select(
       "id, auth_id, email, name, role, roll_number, course_code, school_code, created_at, updated_at, is_allowed"
     )
-    .eq("role", "student")
     .order("created_at", { ascending: false });
 
   if (search) {

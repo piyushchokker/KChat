@@ -10,9 +10,9 @@ export default async function AdminStudentsPage() {
       <div className="mx-auto max-w-6xl rounded-2xl border border-gray-200 bg-white p-6 shadow-sm">
         <div className="mb-6 flex flex-wrap items-start justify-between gap-3">
           <div>
-            <h1 className="text-2xl font-bold text-gray-900">Student Management Dashboard</h1>
+            <h1 className="text-2xl font-bold text-gray-900">User Management Dashboard</h1>
             <p className="mt-1 text-sm text-gray-500">
-              Admin view for student profiles and access control.
+              Manage application users, student profiles, and access control.
             </p>
           </div>
           <LoadingLinkButton
@@ -27,6 +27,7 @@ export default async function AdminStudentsPage() {
         <StudentManagement
           apiBasePath="/api/admin/students"
           showChatHistoryButton={false}
+          allowDelete
         />
       </div>
     </main>

@@ -17,6 +17,8 @@ type StudentRecord = {
   created_at: string;
   updated_at: string;
   is_allowed: boolean;
+  school_code?: string | null;
+  course_code?: string | null;
 };
 
 type StudentEditForm = {
@@ -52,16 +54,19 @@ interface StudentManagementProps {
   apiBasePath?: string;
   chatHistoryBasePath?: string;
   showChatHistoryButton?: boolean;
+  allowDelete?: boolean;
 }
 
 export default function StudentManagement({
   apiBasePath = "/api/registrar/students",
   chatHistoryBasePath = "/registrar/dashboard/students",
   showChatHistoryButton = true,
+  allowDelete = false,
 }: StudentManagementProps) {
   const [students, setStudents] = useState<StudentRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
@@ -200,6 +205,32 @@ export default function StudentManagement({
     }
   };
 
+  const deleteUser = async (user: StudentRecord) => {
+    if (deletingId) return;
+    const confirmed = window.confirm(
+      `Permanently delete ${user.name} (${user.email})? Their sign-in account, conversations, and tickets will be removed.`
+    );
+    if (!confirmed) return;
+
+    setDeletingId(user.id);
+    setError("");
+    setSuccess("");
+    try {
+      const res = await fetch(`${apiBasePath}/${user.id}`, { method: "DELETE" });
+      if (!res.ok) {
+        const payload = await res.json().catch(() => ({ error: "Failed to delete user" }));
+        throw new Error(payload.error || "Failed to delete user");
+      }
+      setStudents((current) => current.filter((item) => item.id !== user.id));
+      if (editingId === user.id) cancelEdit();
+      setSuccess(`${user.name} was deleted.`);
+    } catch (err: unknown) {
+      setError(getErrorMessage(err));
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
   if (loading) {
     return <div className="text-sm text-gray-500">Loading students...</div>;
   }
@@ -243,7 +274,7 @@ export default function StudentManagement({
                 <h3 className="text-base font-semibold text-gray-900">{student.name}</h3>
                 <p className="text-sm text-gray-600">{student.email}</p>
                 <p className="mt-1 text-xs text-gray-500">
-                  Roll: {student.roll_number || "-"} | Program: {student.program || "-"}
+                  {student.role} {student.role === "student" ? `| Roll: ${student.roll_number || "-"} | Course: ${student.course_code || student.program || "-"} | School: ${student.school_code || "-"}` : ""}
                 </p>
               </div>
 
@@ -266,14 +297,29 @@ export default function StudentManagement({
                     Open Student Chat History
                   </LoadingLinkButton>
                 )}
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => startEdit(student)}
-                >
-                  Edit
-                </Button>
+                {student.role === "student" && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => startEdit(student)}
+                  >
+                    Edit
+                  </Button>
+                )}
+                {allowDelete && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={deletingId !== null}
+                    isLoading={deletingId === student.id}
+                    onClick={() => void deleteUser(student)}
+                    className="border-red-300 text-red-700 hover:bg-red-50"
+                  >
+                    Delete user
+                  </Button>
+                )}
               </div>
             </div>
 

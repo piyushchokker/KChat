@@ -192,6 +192,14 @@ export async function DELETE(_req: Request, context: RouteContext) {
     return NextResponse.json({ error: "Auth account deleted, but user data cleanup needs retry" }, { status: 500 });
   }
 
+  // Explicitly remove every conversation first; messages cascade from each conversation.
+  const { error: conversationDeleteError } = await admin.from("conversations")
+    .delete().eq("user_id", target.id);
+  if (conversationDeleteError) {
+    console.error("Failed to delete user conversations", conversationDeleteError);
+    return NextResponse.json({ error: "Auth account deleted, but conversation cleanup needs retry" }, { status: 500 });
+  }
+
   const { error: profileDeleteError } = await admin.from("users").delete().eq("id", target.id);
   if (profileDeleteError) {
     console.error("Failed to delete application user", profileDeleteError);

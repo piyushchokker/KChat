@@ -208,7 +208,7 @@ export default function StudentManagement({
   const deleteUser = async (user: StudentRecord) => {
     if (deletingId) return;
     const confirmed = window.confirm(
-      `Permanently delete ${user.name} (${user.email})? Their sign-in account, conversations, and tickets will be removed.`
+      `Permanently delete ${user.name} (${user.email})? Their sign-in account, all conversations and messages, and tickets will be removed.`
     );
     if (!confirmed) return;
 

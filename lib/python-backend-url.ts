@@ -6,11 +6,15 @@ function validateBackendUrl(raw: string | undefined): URL | null {
     const url = new URL(raw.trim());
     const hostname = url.hostname.toLowerCase();
     const isLoopback = ["localhost", "127.0.0.1", "::1", "[::1]"].includes(hostname);
-    const isRailwayPrivate = hostname.endsWith(".railway.internal");
+    const allowedHttpHosts = (process.env.PYTHON_BACKEND_HTTP_ALLOWED_HOSTS ?? "")
+      .split(",")
+      .map((host) => host.trim().toLowerCase())
+      .filter(Boolean);
+    const isHttpHostAllowed = allowedHttpHosts.includes(hostname);
     if (url.username || url.password || url.search || url.hash) return null;
     if (
       url.protocol !== "https:" &&
-      !(url.protocol === "http:" && (isRailwayPrivate || (isLoopback && process.env.NODE_ENV !== "production")))
+      !(url.protocol === "http:" && (isHttpHostAllowed || (isLoopback && process.env.NODE_ENV !== "production")))
     ) {
       return null;
     }
@@ -20,7 +24,7 @@ function validateBackendUrl(raw: string | undefined): URL | null {
   }
 }
 
-/** Validated server-to-server origin; HTTP is allowed only on loopback or Railway private networking. */
+/** Validated server-to-server origin; HTTP is allowed only for explicitly approved hosts or local development. */
 export function getPythonBackendBaseUrl(): string | null {
   const url = validateBackendUrl(process.env.PYTHON_BACKEND_URL);
   return url ? url.toString().replace(/\/+$/, "") : null;

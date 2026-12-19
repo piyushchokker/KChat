@@ -52,6 +52,7 @@ Open **http://localhost:3000**. Keep the backend running in its own terminal. `N
 | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Public publishable/anon key; safe for browser use |
 | `SUPABASE_SECRET_KEY` | Server-only key for privileged database operations |
 | `PYTHON_BACKEND_URL` | FastAPI **origin**, such as `http://localhost:8000`; do not append `/api` |
+| `PYTHON_BACKEND_HTTP_ALLOWED_HOSTS` | Exact comma-separated hosts permitted to use HTTP in production; leave unset when using HTTPS |
 | `TRUSTED_EMAIL_DOMAINS` | Comma-separated allowlist; required by the auth proxy |
 | `NEXT_PUBLIC_SITE_URL` | Canonical frontend origin for production redirects, for example `https://chat.example.edu` |
 | `PYTHON_BACKEND_SESSION_URL` | Optional override for the complete backend `/session` URL |
@@ -59,7 +60,7 @@ Open **http://localhost:3000**. Keep the backend running in its own terminal. `N
 
 The server also accepts optional `CHAT_RATE_LIMIT_*`, `CHAT_MAX_QUERY_*`, `CHAT_BACKEND_TIMEOUT_MS`, `CHAT_BACKEND_RETRIES`, `CHAT_BACKEND_RETRY_BASE_DELAY_MS`, and `CHAT_BACKEND_CIRCUIT_*` settings. Defaults are defined in [`app/api/chat/route.ts`](app/api/chat/route.ts). `REDIS_DISABLED=true` forces the local in-memory resilience fallback. `NEXT_PUBLIC_DEBUG_REGISTRAR_UPLOAD=true` enables upload payload logging; leave it off for normal use.
 
-In production, set `PYTHON_BACKEND_URL` to the backend's **HTTPS** origin and set `NEXT_PUBLIC_SITE_URL` to the frontend's HTTPS origin. The backend URL validator rejects non-HTTPS production URLs. Never place `SUPABASE_SECRET_KEY` or provider keys in `NEXT_PUBLIC_*` variables.
+In production, use the backend's **HTTPS** origin when it has a public endpoint. For private service networking, set `PYTHON_BACKEND_URL` to its private HTTP URL and add only its exact hostname to `PYTHON_BACKEND_HTTP_ALLOWED_HOSTS` (for example, `backend.railway.internal`). HTTP is rejected for every other production host. Set `NEXT_PUBLIC_SITE_URL` to the frontend's HTTPS origin. Never place `SUPABASE_SECRET_KEY` or provider keys in `NEXT_PUBLIC_*` variables.
 
 ## Supabase and access setup
 

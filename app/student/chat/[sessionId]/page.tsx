@@ -215,9 +215,10 @@ export default async function StudentChatSessionPage(
         imageUrl,
       }}
     >
-      <ChatContainer initialRetSessionId={normalizedSessionId} />
-      {needsOnboarding && (
+      {needsOnboarding ? (
         <StudentOnboardingModal />
+      ) : (
+        <ChatContainer initialRetSessionId={normalizedSessionId} />
       )}
     </StudentLayout>
   );

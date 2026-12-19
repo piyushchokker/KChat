@@ -500,6 +500,12 @@ export async function POST(req: Request) {
   if (!user || user.role !== "student" || user.is_allowed !== true) {
     return NextResponse.json({ error: "Student access is not enabled" }, { status: 403 });
   }
+  if (!user.school_code || !user.course_code) {
+    return NextResponse.json(
+      { error: "Complete your school and course details before chatting" },
+      { status: 409 }
+    );
+  }
   if (!sessionCheck) {
     return NextResponse.json({ error: "Unable to verify chat session" }, { status: 503 });
   }

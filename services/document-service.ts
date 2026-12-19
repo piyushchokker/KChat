@@ -1,5 +1,5 @@
 import type { DocumentMetadata, UploadedDocument } from "@/types";
-import { apiClient } from "./api-client";
+import { backendFetch, backendJson } from "./backend-client";
 const SHOULD_DEBUG_REGISTRAR_UPLOAD =
   process.env.NEXT_PUBLIC_DEBUG_REGISTRAR_UPLOAD === "true";
 
@@ -30,7 +30,7 @@ function logRegistrarUploadClientPayload(
 }
 
 /**
- * Upload a document with metadata to Supabase.
+ * Upload a document through the unified backend.
  */
 export async function uploadDocument(
   file: File,
@@ -45,17 +45,16 @@ export async function uploadDocument(
     logRegistrarUploadClientPayload(file, metadata, metadataJson);
   }
 
-  const res = await fetch("/api/documents/upload", {
+  const res = await backendFetch("/documents/upload", {
     method: "POST",
-    headers: SHOULD_DEBUG_REGISTRAR_UPLOAD
-      ? { "x-debug-registrar-upload": "1" }
-      : undefined,
     body: formData,
   });
 
   if (!res.ok) {
-    const err = await res.json().catch(() => ({ error: "Upload failed" }));
-    throw new Error(err.error ?? "Failed to upload document");
+    const err = await res.json().catch(() => null) as
+      | { detail?: unknown; error?: unknown; message?: unknown } | null;
+    const message = err?.detail ?? err?.error ?? err?.message;
+    throw new Error(typeof message === "string" ? message : "Failed to upload document");
   }
 
   const data = await res.json();
@@ -64,7 +63,7 @@ export async function uploadDocument(
     file: null,
     metadata: data.metadata,
     uploadedAt: new Date(data.uploadedAt),
-    status: data.status,
+    status: data.status === "failed" ? "failed" : "processing",
   };
 }
 
@@ -73,6 +72,7 @@ export async function uploadDocument(
  */
 export async function getDocuments(filters?: {
   type?: string;
+  course?: string;
   library?: string;
   school?: string;
   visibility?: string;
@@ -88,6 +88,7 @@ export async function getDocuments(filters?: {
   if (filters?.type) params.set("type", filters.type);
   if (filters?.library) params.set("library", filters.library);
   if (filters?.school) params.set("school", filters.school);
+  if (filters?.course) params.set("course", filters.course);
   if (filters?.visibility) params.set("visibility", filters.visibility);
   if (filters?.status) params.set("status", filters.status);
   if (filters?.year) params.set("year", filters.year);
@@ -97,14 +98,14 @@ export async function getDocuments(filters?: {
   if (filters?.page) params.set("page", String(filters.page));
   if (filters?.limit) params.set("limit", String(filters.limit));
 
-  return apiClient.get(`/documents/upload?${params.toString()}`);
+  return backendJson(`/documents/upload?${params.toString()}`);
 }
 
 /**
  * Get a single document by ID.
  */
 export async function getDocument(id: string) {
-  return apiClient.get(`/documents/${id}`);
+  return backendJson(`/documents/${encodeURIComponent(id)}`);
 }
 
 /**
@@ -114,12 +115,18 @@ export async function updateDocument(
   id: string,
   updates: Partial<DocumentMetadata>
 ) {
-  return apiClient.patch(`/documents/${id}`, updates);
+  const patch: Record<string, unknown> = {};
+  if (updates.title !== undefined) patch.title = updates.title;
+  if (updates.effectiveFrom !== undefined) patch.effective_from = updates.effectiveFrom;
+  if (updates.effectiveTill !== undefined) patch.effective_till = updates.effectiveTill;
+  return backendJson(`/documents/${encodeURIComponent(id)}`, {
+    method: "PATCH", body: JSON.stringify(patch),
+  });
 }
 
 /**
  * Delete a document.
  */
 export async function deleteDocument(id: string): Promise<void> {
-  await apiClient.delete(`/documents/${id}`);
+  await backendJson(`/documents/${encodeURIComponent(id)}`, { method: "DELETE" });
 }

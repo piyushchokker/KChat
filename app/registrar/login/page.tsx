@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import { useState } from "react";
 import { createBrowserClient } from "@/lib/supabase";
@@ -56,7 +56,7 @@ export default function RegistrarLoginPage() {
 
     const profile = (await profileResponse.json()) as ProfileResponse;
     const isAuthorizedRegistrar =
-      profile.role === "registrar" && profile.is_allowed !== false;
+      profile.role === "registrar" && profile.is_allowed === true;
 
     if (!isAuthorizedRegistrar) {
       await supabase.auth.signOut();

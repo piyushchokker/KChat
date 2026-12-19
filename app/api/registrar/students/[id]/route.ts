@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+﻿import { NextResponse } from "next/server";
 import { createAdminClient, createServerClient } from "@/lib/supabase-server";
 
 interface RouteContext {
@@ -52,7 +52,7 @@ export async function PATCH(req: Request, context: RouteContext) {
     .eq("auth_id", authUser.id)
     .maybeSingle();
 
-  if (!registrar || registrar.role !== "registrar" || registrar.is_allowed === false) {
+  if (!registrar || registrar.role !== "registrar" || registrar.is_allowed !== true) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 

@@ -1,4 +1,4 @@
-import { createServerClient, createAdminClient } from "@/lib/supabase-server";
+﻿import { createServerClient, createAdminClient } from "@/lib/supabase-server";
 import { redirect } from "next/navigation";
 import StudentLayout from "@/components/layout/student-layout";
 
@@ -23,7 +23,7 @@ export default async function StudentBanned() {
     .single();
 
   // If user is actually allowed, send them back to chat
-  if (data?.is_allowed !== false) {
+  if (data?.is_allowed === true) {
     redirect("/student/chat");
   }
 

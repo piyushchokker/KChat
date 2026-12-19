@@ -1,9 +1,10 @@
-import React from "react";
+﻿import React from "react";
 import { createAdminClient, createServerClient } from "@/lib/supabase-server";
 import { redirect } from "next/navigation";
 import RegistrarLayout from "@/components/layout/registrar-layout";
 import LoadingLinkButton from "@/components/common/loading-link-button";
 import CachedQueriesPanel, { type CachedQueryRow } from "@/components/forms/cached-queries-panel";
+import { resolveAppUser } from "@/lib/db-user";
 
 export default async function StudentQueriesPage() {
   const supabase = await createServerClient();
@@ -17,34 +18,10 @@ export default async function StudentQueriesPage() {
 
   const normalizedEmail = (authUser.email ?? "").trim().toLowerCase();
   const admin = createAdminClient();
-
-  const { data: byAuthId } = await admin
-    .from("users")
-    .select("id, auth_id, role, is_allowed")
-    .eq("auth_id", authUser.id)
-    .maybeSingle();
-
-  let appUser = byAuthId;
-
-  // Recover auth_id drift for existing approved registrar accounts.
-  if (!appUser && normalizedEmail) {
-    const { data: byEmail } = await admin
-      .from("users")
-      .select("id, auth_id, role, is_allowed")
-      .ilike("email", normalizedEmail)
-      .maybeSingle();
-
-    if (byEmail) {
-      appUser = byEmail;
-
-      if (byEmail.auth_id !== authUser.id) {
-        await admin.from("users").update({ auth_id: authUser.id }).eq("id", byEmail.id);
-      }
-    }
-  }
+  const appUser = await resolveAppUser(admin, authUser);
 
   const isAuthorizedRegistrar =
-    appUser?.role === "registrar" && appUser.is_allowed !== false;
+    appUser?.role === "registrar" && appUser.is_allowed === true;
 
   if (!isAuthorizedRegistrar) {
     redirect("/registrar/login?error=unauthorized");

@@ -1,11 +1,13 @@
 import { NextResponse } from "next/server";
 import { createServerClient, createAdminClient } from "@/lib/supabase-server";
+import { getPythonBackendBaseUrl } from "@/lib/python-backend-url";
 import type { Json } from "@/types/database";
 import {
   getChatResilienceManager,
   type ChatResilienceManager,
 } from "@/lib/chat-resilience";
 import { getBackgroundWorker } from "@/lib/background-worker";
+import { FrontendEventFactory, persistFrontendEvents, type FrontendTraceContext } from "@/lib/observability";
 
 const DEFAULT_RATE_LIMIT_WINDOW_MS = 60_000;
 const DEFAULT_USER_RATE_LIMIT = 40;
@@ -66,9 +68,10 @@ async function raiseStudentTicket(
     messageId: string;
     raisedTicket: string;
     cacheLayer: "direct" | "validated" | "miss" | "knowledge_base" | null;
+    traceContext: FrontendTraceContext;
   }
 ) {
-  const { student, conversationId, messageId, raisedTicket, cacheLayer } = params;
+  const { student, conversationId, messageId, raisedTicket, cacheLayer, traceContext } = params;
   const nowIso = new Date().toISOString();
   const normalizedQuery = raisedTicket.trim();
 
@@ -123,7 +126,11 @@ async function raiseStudentTicket(
   }
 
   if (productionTicketId) {
+    const queuedAt = performance.now();
     worker.enqueue("ticket-side-effects", async () => {
+      const sideEffectStarted = performance.now();
+      let ticketMessagePersisted = false;
+      let ticketEventPersisted = false;
       const { error: ticketMessageError } = await admin.from("ticket_messages").insert({
         ticket_id: productionTicketId,
         sender_id: student.id,
@@ -134,6 +141,8 @@ async function raiseStudentTicket(
 
       if (ticketMessageError) {
         console.error("Failed to insert ticket_messages row:", ticketMessageError.message);
+      } else {
+        ticketMessagePersisted = true;
       }
 
       const { error: ticketEventError } = await admin.from("ticket_events").insert({
@@ -156,7 +165,17 @@ async function raiseStudentTicket(
 
       if (ticketEventError) {
         console.error("Failed to insert ticket_events row:", ticketEventError.message);
+      } else {
+        ticketEventPersisted = true;
       }
+      await persistFrontendEvents(admin, [FrontendEventFactory.create(traceContext,
+        "frontend.ticket.side_effects", {
+          status: ticketMessagePersisted && ticketEventPersisted ? "ok" : "error",
+          durationMs: performance.now() - sideEffectStarted,
+          attributes: { ticket_message_persisted: ticketMessagePersisted,
+            ticket_event_persisted: ticketEventPersisted,
+            queue_delay_ms: sideEffectStarted - queuedAt },
+        })]);
     });
   }
 
@@ -265,16 +284,7 @@ async function fetchWithRetry(
   query: string,
   accessToken: string,
   sessionId?: string,
-  studentContext?: {
-    user_id: string;
-    name: string;
-    email: string | null;
-    roll_number: string | null;
-    course: string | null;
-    school: string | null;
-    
-    
-  }
+  traceMetadata?: { traceId: string; queryId: string; appUserId: string; conversationId: string; parentEventId: string }
 ): Promise<Response> {
   const timeoutMs = getPositiveIntEnv(
     "CHAT_BACKEND_TIMEOUT_MS",
@@ -306,7 +316,13 @@ async function fetchWithRetry(
         body: JSON.stringify({
           query,
           ...(sessionId ? { session_id: sessionId } : {}),
-          ...(studentContext ? { student_context: studentContext } : {}),
+          ...(traceMetadata ? {
+            trace_id: traceMetadata.traceId,
+            query_id: traceMetadata.queryId,
+            app_user_id: traceMetadata.appUserId,
+            conversation_id: traceMetadata.conversationId,
+            parent_event_id: traceMetadata.parentEventId,
+          } : {}),
         }),
         signal: controller.signal,
       });
@@ -420,8 +436,16 @@ export async function POST(req: Request) {
   }
 
   const admin = createAdminClient();
-  const body = await req.json();
-  const { query, conversationId, sessionId } = body;
+  let body: unknown;
+  try {
+    body = await req.json();
+  } catch {
+    return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
+  }
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return NextResponse.json({ error: "Invalid request body" }, { status: 400 });
+  }
+  const { query, conversationId, sessionId } = body as Record<string, unknown>;
   const trimmedQuery = typeof query === "string" ? query.trim() : "";
   const trimmedConversationId =
     typeof conversationId === "string" && conversationId.trim().length > 0
@@ -432,80 +456,91 @@ export async function POST(req: Request) {
       ? sessionId.trim().toLowerCase()
       : undefined;
 
-  // Get internal user
-  const { data: user } = await admin
-    .from("users")
-    .select("id, name, email, roll_number, course_code, school_code, courses(name), schools(name)")
-    .eq("auth_id", authUser.id)
-    .single();
-
-  if (!user) {
-    return NextResponse.json({ error: "User not found" }, { status: 404 });
-  }
-
-  let appUser: ResolvedAppUser = {
-    id: (user as any).id,
-    name: (user as any).name ?? authUser.user_metadata?.name ?? "Student",
-    email: (user as any).email ?? authUser.email ?? null,
-    roll_number: (user as any).roll_number ?? null,
-    course: user.courses?.name ?? user.course_code ?? null,
-    school: user.schools?.name ?? user.school_code ?? null,
-    };
-
-  if (!trimmedQuery) {
+  if (!trimmedSessionId) {
     return NextResponse.json(
-      { error: "Query is required" },
+      { error: "A backend-issued session id is required" },
       { status: 400 }
     );
   }
 
-  const maxChars = getPositiveIntEnv(
-    "CHAT_MAX_QUERY_CHARS",
-    DEFAULT_MAX_QUERY_CHARS
-  );
+  if (!trimmedQuery) {
+    return NextResponse.json({ error: "Query is required" }, { status: 400 });
+  }
+  const maxChars = getPositiveIntEnv("CHAT_MAX_QUERY_CHARS", DEFAULT_MAX_QUERY_CHARS);
   if (trimmedQuery.length > maxChars) {
     return NextResponse.json(
       { error: `Query exceeds maximum length of ${maxChars} characters` },
       { status: 400 }
     );
   }
-
-  const maxTokens = getPositiveIntEnv(
-    "CHAT_MAX_QUERY_TOKENS",
-    DEFAULT_MAX_QUERY_TOKENS
-  );
+  const maxTokens = getPositiveIntEnv("CHAT_MAX_QUERY_TOKENS", DEFAULT_MAX_QUERY_TOKENS);
   if (estimateTokenCount(trimmedQuery) > maxTokens) {
+    return NextResponse.json({ error: "Query exceeds token budget" }, { status: 400 });
+  }
+  if (!UUID_PATTERN.test(trimmedSessionId)) {
+    return NextResponse.json({ error: "Invalid session id" }, { status: 400 });
+  }
+  const backendBaseUrl = getPythonBackendBaseUrl();
+  if (!backendBaseUrl) {
+    return NextResponse.json({ error: "Chat backend is not configured" }, { status: 503 });
+  }
+
+  const [userResult, sessionCheck] = await Promise.all([
+    admin
+      .from("users")
+      .select("id, name, email, role, is_allowed, roll_number, course_code, school_code, courses(name), schools(name)")
+      .eq("auth_id", authUser.id)
+      .single(),
+    fetch(`${backendBaseUrl}/session/${encodeURIComponent(trimmedSessionId)}`, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+      cache: "no-store",
+    }).catch(() => null),
+  ]);
+  const user = userResult.data;
+  if (!user || user.role !== "student" || user.is_allowed !== true) {
+    return NextResponse.json({ error: "Student access is not enabled" }, { status: 403 });
+  }
+  if (!sessionCheck) {
+    return NextResponse.json({ error: "Unable to verify chat session" }, { status: 503 });
+  }
+  if (!sessionCheck.ok) {
+    const status = sessionCheck.status === 403 ? 403 : sessionCheck.status === 404 ? 409 : 503;
     return NextResponse.json(
-      { error: `Query exceeds token budget of ${maxTokens}` },
-      { status: 400 }
+      { error: status === 403 ? "Session is not accessible"
+        : status === 409 ? "Session was not issued by the backend or has expired"
+        : "Unable to verify chat session" },
+      { status }
     );
   }
 
-  if (trimmedSessionId && !UUID_PATTERN.test(trimmedSessionId)) {
-    return NextResponse.json({ error: "Invalid session id" }, { status: 400 });
-  }
+  const appUser: ResolvedAppUser = {
+    id: user.id,
+    name: user.name ?? authUser.user_metadata?.name ?? "Student",
+    email: user.email ?? authUser.email ?? null,
+    roll_number: user.roll_number ?? null,
+    course: user.courses?.name ?? user.course_code ?? null,
+    school: user.schools?.name ?? user.school_code ?? null,
+  };
 
   let activeConversationId = trimmedConversationId;
   let conversationSessionId: string | null = null;
   let existingSessionConversationId: string | null = null;
 
-  if (trimmedSessionId) {
-    const { data: sessionConversation } = await admin
-      .from("conversations")
-      .select("id, user_id")
-      .eq("ret_session_id", trimmedSessionId)
-      .maybeSingle();
+  const { data: sessionConversation } = await admin
+    .from("conversations")
+    .select("id, user_id")
+    .eq("ret_session_id", trimmedSessionId)
+    .maybeSingle();
 
-    if (sessionConversation) {
-      if (sessionConversation.user_id !== (user as any).id) {
-        return NextResponse.json(
-          { error: "Session is not accessible" },
-          { status: 403 }
-        );
-      }
-
-      existingSessionConversationId = sessionConversation.id;
+  if (sessionConversation) {
+    if (sessionConversation.user_id !== (user as any).id) {
+      return NextResponse.json(
+        { error: "Session is not accessible" },
+        { status: 403 }
+      );
     }
+
+    existingSessionConversationId = sessionConversation.id;
   }
 
   if (!activeConversationId && existingSessionConversationId) {
@@ -534,7 +569,7 @@ export async function POST(req: Request) {
       .insert({
         user_id: (user as any).id,
         title,
-        ret_session_id: trimmedSessionId ?? null,
+        ret_session_id: trimmedSessionId,
       })
       .select("id, ret_session_id")
       .single();
@@ -599,7 +634,7 @@ export async function POST(req: Request) {
     }
   }
 
-  const effectiveSessionId = trimmedSessionId ?? conversationSessionId ?? undefined;
+  const effectiveSessionId = trimmedSessionId;
 
   // Save user message
   const { data: userMsg, error: userMsgError } = await admin
@@ -618,6 +653,22 @@ export async function POST(req: Request) {
       { status: 500 }
     );
   }
+  const frontendTrace: FrontendTraceContext = {
+    traceId: crypto.randomUUID(),
+    queryId: String(userMsg.id),
+    authUserId: authUser.id,
+    appUserId: appUser.id,
+    conversationId: activeConversationId,
+    sessionId: effectiveSessionId,
+    rootEventId: crypto.randomUUID(),
+  };
+  worker.enqueue("chat-accepted-observability", async () => {
+    await persistFrontendEvents(admin, [
+      FrontendEventFactory.create(frontendTrace, "frontend.api.chat.accepted", {
+        attributes: { method: "POST", user_message_persisted: true },
+      }),
+    ]);
+  });
   const preStreamMs = elapsedMs();
 
   const encoder = new TextEncoder();
@@ -643,32 +694,32 @@ export async function POST(req: Request) {
 
       (async () => {
         const backendStart = performance.now();
-        let firstDeltaMs: number | null = null;
+        let firstBackendDeltaMs: number | null = null;
+        const frontendEvents: ReturnType<typeof FrontendEventFactory.create>[] = [];
 
         const aiResponse = await streamPythonBackend(
-          trimmedQuery,
-          accessToken,
-          effectiveSessionId,
+          trimmedQuery, accessToken, effectiveSessionId,
           {
-            user_id: appUser.id,
-            name: appUser.name,
-            email: appUser.email,
-            roll_number: appUser.roll_number,
-            course: appUser.course,
-            school: appUser.school,
-            },
+            traceId: frontendTrace.traceId,
+            queryId: frontendTrace.queryId,
+            appUserId: appUser.id,
+            conversationId: activeConversationId,
+            parentEventId: frontendTrace.rootEventId,
+          },
           (delta) => {
-            if (firstDeltaMs === null) {
-              firstDeltaMs = performance.now() - backendStart;
-            }
+            if (firstBackendDeltaMs === null) firstBackendDeltaMs = performance.now() - backendStart;
             enqueue("delta", { text: delta });
           },
-          (statusMsg) => {
-            enqueue("status", { message: statusMsg });
-          },
-          resilience
+          (message) => enqueue("status", { message }),
+          resilience,
         );
         const backendStreamMs = performance.now() - backendStart;
+        frontendEvents.push(FrontendEventFactory.create(frontendTrace, "frontend.backend_proxy", {
+          status: aiResponse.confidence === 0 ? "fallback" : "ok",
+          durationMs: backendStreamMs,
+          attributes: { first_delta_ms: firstBackendDeltaMs, rag_used: aiResponse.ragUsed ?? null,
+            cache_hit: aiResponse.cacheHit ?? null },
+        }));
 
         const shouldRaiseTicket = shouldRaiseStudentTicket(aiResponse);
         const normalizedAnswer = aiResponse.answer.trim();
@@ -691,9 +742,14 @@ export async function POST(req: Request) {
           .single();
 
         if (assistantMsgError || !assistantMsg) {
+          frontendEvents.push(FrontendEventFactory.create(frontendTrace,
+            "frontend.persistence.assistant_message", { status: "error" }));
+          await persistFrontendEvents(admin, frontendEvents);
           enqueue("error", { message: "Failed to save response" });
           return;
         }
+        frontendEvents.push(FrontendEventFactory.create(frontendTrace,
+          "frontend.persistence.assistant_message", { attributes: { persisted: true } }));
 
         let raisedTicketInfo: { id: string | null; raised: boolean } | null = null;
 
@@ -705,7 +761,13 @@ export async function POST(req: Request) {
             messageId: assistantMsg.id,
             raisedTicket: trimmedQuery,
             cacheLayer: aiResponse.cacheLayer ?? null,
+            traceContext: frontendTrace,
           });
+          frontendEvents.push(FrontendEventFactory.create(frontendTrace,
+            raisedTicketInfo.raised ? "frontend.ticket.raised_or_reused" : "frontend.ticket.creation_failed", {
+              status: raisedTicketInfo.raised ? "ok" : "error",
+              attributes: { ticket_id: raisedTicketInfo.id },
+            }));
         }
 
         const finalTicketRaised =
@@ -719,7 +781,9 @@ export async function POST(req: Request) {
             : undefined;
         const persistedSessionId = normalizedResponseSessionId ?? effectiveSessionId;
 
+        const conversationTouchQueuedAt = performance.now();
         worker.enqueue("conversation-touch", async () => {
+          const conversationTouchStarted = performance.now();
           const { error: updateConversationError } = await admin
             .from("conversations")
             .update({
@@ -734,6 +798,12 @@ export async function POST(req: Request) {
               updateConversationError.message
             );
           }
+          await persistFrontendEvents(admin, [FrontendEventFactory.create(frontendTrace,
+            "frontend.persistence.conversation_touch", {
+              status: updateConversationError ? "error" : "ok",
+              durationMs: performance.now() - conversationTouchStarted,
+              attributes: { queue_delay_ms: conversationTouchStarted - conversationTouchQueuedAt },
+            })]);
         });
 
         enqueue("done", {
@@ -748,7 +818,7 @@ export async function POST(req: Request) {
           timing: {
             apiPreStreamMs: preStreamMs,
             backendStreamMs,
-            firstDeltaMs,
+            firstDeltaMs: firstBackendDeltaMs,
             totalApiMs: elapsedMs(),
           },
           assistantMessage: {
@@ -760,18 +830,28 @@ export async function POST(req: Request) {
             confidence: assistantMsg.confidence,
           },
         });
+        frontendEvents.push(FrontendEventFactory.create(frontendTrace, "frontend.api.chat.completed", {
+          durationMs: elapsedMs(),
+          attributes: { assistant_message_persisted: true, ticket_raised: finalTicketRaised,
+            source_count: assistantSources.length },
+        }));
+        await persistFrontendEvents(admin, frontendEvents);
 
         console.info("[chat timing]", {
           conversationId: activeConversationId,
           sessionId: persistedSessionId,
           apiPreStreamMs: preStreamMs,
           backendStreamMs,
-          firstDeltaMs,
+          firstDeltaMs: firstBackendDeltaMs,
           totalApiMs: elapsedMs(),
           worker: worker.getStats(),
         });
       })()
-        .catch((err) => {
+        .catch(async (err) => {
+          const frontendEvents = [FrontendEventFactory.create(frontendTrace,
+            "frontend.api.chat.failed", { status: "error", durationMs: elapsedMs(),
+              attributes: { failure_type: err instanceof Error ? err.name : "unknown" } })];
+          await persistFrontendEvents(admin, frontendEvents);
           const message =
             err instanceof Error ? err.message : "Unexpected streaming error";
           enqueue("error", { message });
@@ -871,23 +951,12 @@ async function streamPythonBackend(
   query: string,
   accessToken: string,
   sessionId: string | undefined,
-  studentContext:
-    | {
-        user_id: string;
-        name: string;
-        email: string | null;
-        roll_number: string | null;
-        course: string | null;
-        school: string | null;
-        
-        
-      }
-    | undefined,
+  traceMetadata: { traceId: string; queryId: string; appUserId: string; conversationId: string; parentEventId: string },
   onDelta: (delta: string) => void,
   onStatus: (message: string) => void,
   resilience: ChatResilienceManager
 ): Promise<StreamedAiResponse> {
-  const rawBackendUrl = process.env.PYTHON_BACKEND_URL;
+  const rawBackendUrl = getPythonBackendBaseUrl();
   if (!rawBackendUrl) {
     console.error("[Python Backend Error] PYTHON_BACKEND_URL is not set");
     return {
@@ -916,7 +985,7 @@ async function streamPythonBackend(
       query,
       accessToken,
       sessionId,
-      studentContext
+      traceMetadata
     );
     const resolvedSessionId = res.headers.get("x-session-id") ?? sessionId;
     const ragUsed = parseRagUsedHeader(res.headers.get("x-rag-used"));
@@ -1025,7 +1094,8 @@ async function streamPythonBackend(
               } else if (doneObj.ticket_id === null) {
                 ticketId = null;
               }
-              if (doneCacheLayer === "validated" || doneCacheLayer === "knowledge_base") cacheHit = true;
+              if (doneObj.cache_hit === true || doneCacheLayer === "direct" ||
+                  doneCacheLayer === "validated" || doneCacheLayer === "knowledge_base") cacheHit = true;
             }
             continue;
           }
@@ -1038,6 +1108,15 @@ async function streamPythonBackend(
               }
             }
             continue;
+          }
+
+          if (event === "error") {
+            const message =
+              parsed && typeof parsed === "object" &&
+              typeof (parsed as Record<string, unknown>).message === "string"
+                ? String((parsed as Record<string, unknown>).message)
+                : "The chat backend could not complete this request";
+            throw new Error(message);
           }
 
           const delta = extractDeltaText(parsed);

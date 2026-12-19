@@ -26,6 +26,7 @@ type DocumentListItem = UploadedDocument & {
   title?: string;
   file_name?: string;
   document_type?: string;
+  type_code?: string;
   school?: string | null;
   created_at?: string;
   file_job_status?: string | null;
@@ -33,11 +34,15 @@ type DocumentListItem = UploadedDocument & {
 };
 
 function getPipelineStatusGroup(status: string | null | undefined): {
-  key: "processing" | "preparing" | "ready";
+  key: "processing" | "preparing" | "ready" | "failed";
   label: string;
   className: string;
 } {
   const normalized = (status ?? "").trim().toLowerCase();
+
+  if (normalized === "failed") {
+    return { key: "failed", label: "Failed", className: "bg-red-100 text-red-700" };
+  }
 
   if (normalized === "embedded") {
     return {
@@ -218,6 +223,7 @@ export default function DocumentList({
                   <option value="processing">Processing (Blue)</option>
                   <option value="preparing">Preparing (Yellow)</option>
                   <option value="ready">Ready (Green)</option>
+                  <option value="failed">Failed (Red)</option>
                 </select>
               </div>
             )}
@@ -236,7 +242,7 @@ export default function DocumentList({
           const meta = doc.metadata || {};
           // Prefer top-level doc.title (from DB), fallback to metadata.title, else show placeholder
           const title = doc.title || meta.title || "(No title)";
-          const documentType = doc.document_type || meta.documentType || "Unknown";
+          const documentType = doc.type_code || doc.document_type || meta.documentType || "Unknown";
           const fileName = doc.file_name || "";
           const rawPipelineStatus = doc.file_job_status;
           const pipelineGroup = getPipelineStatusGroup(rawPipelineStatus);

@@ -1,6 +1,7 @@
-import { redirect } from "next/navigation";
+﻿import { redirect } from "next/navigation";
 import { createAdminClient, createServerClient } from "@/lib/supabase-server";
 import { verifyStudentAccess } from "@/lib/student-auth";
+import { exactEmailPattern } from "@/lib/db-user";
 import StudentLayout from "@/components/layout/student-layout";
 
 type StudentProfileRow = {
@@ -48,10 +49,7 @@ export default async function StudentProfilePage() {
       redirect("/student/banned");
     }
 
-    // Permit rendering with fallback profile details when lookup fails transiently.
-    if (access.reason !== "lookup_failed") {
-      redirect("/student/login?error=auth_failed");
-    }
+    redirect("/student/login?error=auth_failed");
   }
 
   const email = (authUser.email ?? "").trim().toLowerCase();
@@ -80,13 +78,13 @@ export default async function StudentProfilePage() {
         .select(
           "id, name, email, roll_number, course, school, program, image_url, is_allowed"
         )
-        .ilike("email", email)
+        .ilike("email", exactEmailPattern(email))
         .maybeSingle<StudentProfileRow>();
 
       profile = byEmail;
     }
 
-    if (profile?.is_allowed === false) {
+    if (profile?.is_allowed !== true) {
       redirect("/student/banned");
     }
 

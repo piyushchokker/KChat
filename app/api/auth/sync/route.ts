@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { createServerClient, createAdminClient } from "@/lib/supabase-server";
+import { exactEmailPattern } from "@/lib/db-user";
 import {
   extractRollNumberFromEmail,
   resolveStudentDetailsByEmail,
@@ -23,29 +24,33 @@ function getEmailDomain(email: string): string {
 
 type ExistingUser = {
   id: string;
-  auth_id: string;
-  role: string;
-  is_allowed: boolean;
+  auth_id: string | null;
+  role: string | null;
+  is_allowed: boolean | null;
   roll_number: string | null;
   course_code: string | null;
   school_code: string | null;
 };
 
 function isSameOriginMutation(req: Request): boolean {
-  const host = req.headers.get("host");
-  if (!host) return false;
-
-  const proto = req.headers.get("x-forwarded-proto") ?? "https";
-  const expectedOrigin = `${proto}://${host}`;
+  const expectedOrigin = new URL(req.url).origin;
 
   const origin = req.headers.get("origin");
   if (origin) {
-    return origin === expectedOrigin;
+    try {
+      return new URL(origin).origin === expectedOrigin;
+    } catch {
+      return false;
+    }
   }
 
   const referer = req.headers.get("referer");
   if (referer) {
-    return referer.startsWith(`${expectedOrigin}/`);
+    try {
+      return new URL(referer).origin === expectedOrigin;
+    } catch {
+      return false;
+    }
   }
 
   // If neither header exists, fail closed for this mutating route.
@@ -95,31 +100,54 @@ export async function POST(req: Request) {
 
   // Server-side mapping from users table: preserve existing approved role and access.
   // Check auth_id first so a synced registrar cannot be downgraded by email mismatch/casing issues.
-  const { data: existingByAuth } = await admin
+  const { data: existingByAuth, error: authLookupError } = await admin
     .from("users")
     .select("id, auth_id, role, is_allowed, roll_number, course_code, school_code")
     .eq("auth_id", user.id)
     .maybeSingle();
 
+  if (authLookupError) {
+    console.error("Failed to verify existing application account", authLookupError);
+    return NextResponse.json({ error: "Unable to verify application account" }, { status: 503 });
+  }
+
   let existingUser: ExistingUser | null = existingByAuth;
   if (!existingUser) {
-    const { data: existingByEmail } = await admin
+    const { data: existingByEmail, error: emailLookupError } = await admin
       .from("users")
       .select("id, auth_id, role, is_allowed, roll_number, course_code, school_code")
-      .ilike("email", email)
+      .ilike("email", exactEmailPattern(email))
       .maybeSingle();
+    if (emailLookupError) {
+      console.error("Failed to verify application account by email", emailLookupError);
+      return NextResponse.json({ error: "Unable to verify application account" }, { status: 503 });
+    }
     existingUser = existingByEmail;
   }
 
-  if (existingUser && !existingUser.is_allowed) {
+  // Do not let an authenticated identity with a matching email take over a
+  // profile that is already linked to another Supabase auth account.
+  if (existingUser?.auth_id && existingUser.auth_id !== user.id) {
+    return NextResponse.json({ error: "This account is already linked" }, { status: 409 });
+  }
+
+  const emailIsVerified = Boolean(user.email_confirmed_at);
+  if (!emailIsVerified) {
+    return NextResponse.json({ error: "Verify your email before continuing" }, { status: 403 });
+  }
+
+  if (existingUser && existingUser.is_allowed !== true) {
     return NextResponse.json(
       { error: "Your account is not approved" },
       { status: 403 }
     );
   }
 
-  const role = existingUser?.role ?? "student";
-  const isAllowed = existingUser?.is_allowed ?? true;
+  const role = existingUser ? existingUser.role : "student";
+  if (!role || !["student", "registrar", "admin"].includes(role)) {
+    return NextResponse.json({ error: "Application account has an invalid role" }, { status: 403 });
+  }
+  const isAllowed = existingUser ? existingUser.is_allowed === true : true;
   const isStudent = role === "student";
 
   const studentDetails = isStudent
@@ -156,11 +184,14 @@ export async function POST(req: Request) {
     image_url: meta.avatar_url ?? null,
   };
 
-  const query = existingUser
+  let query = existingUser
     ? admin.from("users").update(userPayload).eq("id", existingUser.id)
     : admin.from("users").insert(userPayload);
+  if (existingUser?.auth_id === null) {
+    query = query.is("auth_id", null);
+  }
 
-  const { data, error } = await query.select().single();
+  const { data, error } = await query.select().maybeSingle();
 
   if (error) {
     console.error("Failed to sync user:", error);
@@ -168,6 +199,9 @@ export async function POST(req: Request) {
       { error: "Failed to sync user" },
       { status: 500 }
     );
+  }
+  if (!data) {
+    return NextResponse.json({ error: "This account is already linked" }, { status: 409 });
   }
 
   if (isStudent) {

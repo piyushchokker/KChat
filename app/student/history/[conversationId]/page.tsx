@@ -1,6 +1,7 @@
-import { redirect } from "next/navigation";
+﻿import { redirect } from "next/navigation";
 import { createAdminClient, createServerClient } from "@/lib/supabase-server";
 import { verifyStudentAccess } from "@/lib/student-auth";
+import { exactEmailPattern } from "@/lib/db-user";
 import StudentLayout from "@/components/layout/student-layout";
 import ChatContainer from "@/components/chatbot/chat-container";
 
@@ -67,13 +68,13 @@ export default async function StudentHistoryPage(props: StudentHistoryPageProps)
     const { data: byEmail } = await admin
       .from("users")
       .select("id, name, email, image_url, is_allowed")
-      .ilike("email", email)
+      .ilike("email", exactEmailPattern(email))
       .maybeSingle<StudentUserRow>();
 
     studentUser = byEmail;
   }
 
-  if (studentUser?.is_allowed === false) {
+  if (studentUser?.is_allowed !== true) {
     redirect("/student/banned");
   }
 

@@ -1,7 +1,8 @@
-import { createAdminClient, createServerClient } from "@/lib/supabase-server";
+﻿import { createAdminClient, createServerClient } from "@/lib/supabase-server";
 import { redirect } from "next/navigation";
 import RegistrarLayout from "@/components/layout/registrar-layout";
 import LoadingLinkButton from "@/components/common/loading-link-button";
+import { resolveAppUser } from "@/lib/db-user";
 
 interface StudentChatHistoryPageProps {
   params: Promise<{ id: string }>;
@@ -42,32 +43,10 @@ export default async function StudentChatHistoryPage(
   const normalizedEmail = (authUser.email ?? "").trim().toLowerCase();
   const admin = createAdminClient();
 
-  const { data: byAuthId } = await admin
-    .from("users")
-    .select("id, auth_id, role, is_allowed")
-    .eq("auth_id", authUser.id)
-    .maybeSingle();
-
-  let registrarUser = byAuthId;
-
-  if (!registrarUser && normalizedEmail) {
-    const { data: byEmail } = await admin
-      .from("users")
-      .select("id, auth_id, role, is_allowed")
-      .ilike("email", normalizedEmail)
-      .maybeSingle();
-
-    if (byEmail) {
-      registrarUser = byEmail;
-
-      if (byEmail.auth_id !== authUser.id) {
-        await admin.from("users").update({ auth_id: authUser.id }).eq("id", byEmail.id);
-      }
-    }
-  }
+  const registrarUser = await resolveAppUser(admin, authUser);
 
   const isAuthorizedRegistrar =
-    registrarUser?.role === "registrar" && registrarUser.is_allowed !== false;
+    registrarUser?.role === "registrar" && registrarUser.is_allowed === true;
 
   if (!isAuthorizedRegistrar) {
     redirect("/registrar/login?error=unauthorized");
@@ -128,7 +107,7 @@ export default async function StudentChatHistoryPage(
             <div>
               <h1 className="text-2xl font-bold text-gray-900">Student Chat History</h1>
               <p className="mt-1 text-sm text-gray-500">
-                {(student as any).name} · {(student as any).email}
+                {(student as any).name} Â· {(student as any).email}
               </p>
               <p className="mt-1 text-xs text-gray-500">
                 Roll: {(student as any).roll_number || "-"} | Program: {(student as any).program || "-"} | Department: {(student as any).department || "-"}

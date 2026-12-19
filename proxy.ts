@@ -17,7 +17,34 @@ function getEmailDomain(email: string): string {
 export async function proxy(request: NextRequest) {
   let supabaseResponse = NextResponse.next({ request });
   const { pathname } = request.nextUrl;
+  const isApiRoute = pathname.startsWith("/api/");
   const isAdminPath = pathname === "/admin" || pathname.startsWith("/admin/");
+  const isAdminApiPath = pathname === "/api/admin" || pathname.startsWith("/api/admin/");
+
+  // Cookie-authenticated API mutations must originate from this application.
+  // This complements role checks and prevents cross-site request forgery.
+  if (isApiRoute && ["POST", "PUT", "PATCH", "DELETE"].includes(request.method)) {
+    const origin = request.headers.get("origin");
+    const referer = request.headers.get("referer");
+    let sourceOrigin = "";
+    try {
+      sourceOrigin = origin ? new URL(origin).origin : referer ? new URL(referer).origin : "";
+    } catch {
+      sourceOrigin = "";
+    }
+    if (!sourceOrigin || sourceOrigin !== request.nextUrl.origin) {
+      return NextResponse.json({ error: "Forbidden origin" }, { status: 403 });
+    }
+  }
+
+  const needsPageAuth =
+    pathname.startsWith("/student/chat") ||
+    pathname.startsWith("/student/dashboard") ||
+    pathname.startsWith("/student/profile") ||
+    pathname.startsWith("/student/history") ||
+    pathname.startsWith("/registrar/dashboard") ||
+    (isAdminPath && !pathname.startsWith("/admin/login"));
+  if (!isApiRoute && !needsPageAuth) return supabaseResponse;
 
   const supabase = createServerClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -45,7 +72,16 @@ export async function proxy(request: NextRequest) {
     data: { user },
   } = await supabase.auth.getUser();
 
-  if (user?.email) {
+  // Every API route in this app is private. Keep this outer gate in addition
+  // to the per-route role and resource ownership checks.
+  if (isApiRoute && !user) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+  if (isApiRoute && user && !user.email_confirmed_at) {
+    return NextResponse.json({ error: "Verify your email before continuing" }, { status: 403 });
+  }
+
+  if (user?.email && !isAdminApiPath) {
     // Admin area has its own server-side role checks; keep domain filtering for the rest.
     if (!isAdminPath) {
       const normalizedEmail = user.email.trim().toLowerCase();

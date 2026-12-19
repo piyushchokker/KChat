@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import { useEffect, useState } from "react";
 import { createBrowserClient } from "@/lib/supabase";
@@ -16,7 +16,18 @@ function isRateLimitError(message: string): boolean {
   return (
     normalized.includes("rate limit") ||
     normalized.includes("too many") ||
-    normalized.includes("/auth/v1/recover")
+    normalized.includes("for security purposes") ||
+    normalized.includes("only request this after") ||
+    normalized.includes("over_email_send_rate_limit") ||
+    normalized.includes("over_request_rate_limit")
+  );
+}
+
+function isProjectEmailLimit(message: string): boolean {
+  const normalized = message.trim().toLowerCase();
+  return (
+    normalized.includes("email rate limit exceeded") ||
+    normalized.includes("over_email_send_rate_limit")
   );
 }
 
@@ -64,30 +75,41 @@ export default function AdminLoginPage() {
     }
 
     setSendingReset(true);
-    const supabase = createBrowserClient();
-    const { error: resetError } = await supabase.auth.resetPasswordForEmail(
-      normalizedEmail,
-      {
-        redirectTo: `${window.location.origin}/admin/login/reset-password`,
-      }
-    );
+    try {
+      const supabase = createBrowserClient();
+      const { error: resetError } = await supabase.auth.resetPasswordForEmail(
+        normalizedEmail,
+        {
+          redirectTo: `${window.location.origin}/admin/login/reset-password`,
+        }
+      );
 
-    if (resetError) {
-      if (isRateLimitError(resetError.message || "")) {
-        startResetCooldown();
-        setError(
-          `Too many reset requests. Please wait ${PASSWORD_RESET_COOLDOWN_SECONDS} seconds and try again.`
-        );
-      } else {
-        setError(resetError.message || "Failed to send reset email.");
+      if (resetError) {
+        const message = resetError.message || "Failed to send reset email.";
+        if (isProjectEmailLimit(message)) {
+          setError(
+            "Supabase has reached this project's email sending limit. Wait for the limit to reset, or configure custom SMTP in Supabase."
+          );
+        } else if (isRateLimitError(message)) {
+          startResetCooldown();
+          setError(
+            `Too many reset requests. Please wait ${PASSWORD_RESET_COOLDOWN_SECONDS} seconds and try again.`
+          );
+        } else {
+          setError(message);
+        }
+        return;
       }
+
+      startResetCooldown();
+      setNotice("Reset link sent. Check your email inbox.");
+    } catch {
+      setError(
+        "Could not reach Supabase Auth. Check your internet connection, browser extensions, or the browser Network tab, then try again."
+      );
+    } finally {
       setSendingReset(false);
-      return;
     }
-
-    startResetCooldown();
-    setNotice("Reset link sent. Check your email inbox.");
-    setSendingReset(false);
   };
 
   const handleLogin = async (e: React.FormEvent) => {
@@ -154,7 +176,7 @@ export default function AdminLoginPage() {
 
     const profile = (await profileResponse.json()) as ProfileResponse;
     const isAuthorizedAdmin =
-      profile.role === "admin" && profile.is_allowed !== false;
+      profile.role === "admin" && profile.is_allowed === true;
 
     if (!isAuthorizedAdmin) {
       await supabase.auth.signOut();

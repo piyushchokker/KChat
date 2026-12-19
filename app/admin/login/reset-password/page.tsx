@@ -4,7 +4,12 @@ import { useEffect, useState } from "react";
 import { createBrowserClient } from "@/lib/supabase";
 import Button from "@/components/common/button";
 
-type ResetState = "initializing" | "ready" | "error" | "success";
+type ResetState =
+  | "initializing"
+  | "awaiting-click"
+  | "ready"
+  | "error"
+  | "success";
 
 function getRecoveryTokensFromHash() {
   const params = new URLSearchParams(window.location.hash.replace(/^#/, ""));
@@ -18,12 +23,27 @@ function getRecoveryTokensFromHash() {
 export default function AdminResetPasswordPage() {
   const [state, setState] = useState<ResetState>("initializing");
   const [message, setMessage] = useState("");
+  const [recoveryTokenHash, setRecoveryTokenHash] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     const setupRecoverySession = async () => {
+      const queryParams = new URLSearchParams(window.location.search);
+      const tokenHash = queryParams.get("token_hash") ?? "";
+      const queryType = queryParams.get("type") ?? "";
+
+      // The custom recovery email template can link here with token_hash.
+      // Do not exchange it on page load: mail security scanners may visit links.
+      // Wait for the user to explicitly click the verification button below.
+      if (queryType === "recovery" && tokenHash) {
+        setRecoveryTokenHash(tokenHash);
+        setState("awaiting-click");
+        setMessage("Click below to verify your recovery link.");
+        return;
+      }
+
       const { accessToken, refreshToken, type } = getRecoveryTokensFromHash();
 
       if (
@@ -57,6 +77,35 @@ export default function AdminResetPasswordPage() {
 
     void setupRecoverySession();
   }, []);
+
+  const handleVerifyRecoveryLink = async () => {
+    if (!recoveryTokenHash || saving) return;
+
+    setSaving(true);
+    setMessage("");
+    try {
+      const supabase = createBrowserClient();
+      const { error } = await supabase.auth.verifyOtp({
+        token_hash: recoveryTokenHash,
+        type: "recovery",
+      });
+
+      if (error) {
+        setState("error");
+        setMessage(error.message || "Failed to verify reset link.");
+        return;
+      }
+
+      window.history.replaceState({}, document.title, window.location.pathname);
+      setRecoveryTokenHash("");
+      setState("ready");
+    } catch {
+      setState("error");
+      setMessage("Could not reach Supabase Auth. Check your connection and request a new link if this one has expired.");
+    } finally {
+      setSaving(false);
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -117,6 +166,20 @@ export default function AdminResetPasswordPage() {
             >
               Back to Admin Login
             </button>
+          </div>
+        )}
+
+        {state === "awaiting-click" && (
+          <div className="mt-6 space-y-4">
+            <p className="text-sm text-gray-600">{message}</p>
+            <Button
+              type="button"
+              onClick={handleVerifyRecoveryLink}
+              className="w-full rounded-lg bg-[#2f2f2f] px-4 py-3 text-sm font-semibold text-white transition-colors hover:bg-[#1a1a1a]"
+              isLoading={saving}
+            >
+              {saving ? "Verifying..." : "Continue to reset password"}
+            </Button>
           </div>
         )}
 

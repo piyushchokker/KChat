@@ -22,14 +22,12 @@ Create `.env.local` from `.env.example` and set:
 
 - `NEXT_PUBLIC_SUPABASE_URL`
 - `NEXT_PUBLIC_SUPABASE_ANON_KEY`
-- `NEXT_PUBLIC_API_URL`
+- Browser API calls use the same-origin Next.js `/api` routes automatically.
 - `SUPABASE_SECRET_KEY`
-- `PYTHON_BACKEND_URL`
-- `PYTHON_BACKEND_SESSION_URL` (optional)
+- `PYTHON_BACKEND_URL` is the root URL for the single FastAPI service in `backend/KChat_backend`, without `/api` (local: `http://localhost:8000`; production: the deployed unified backend origin). Next.js chat/session and document proxy routes forward authenticated requests to this service.
+- `PYTHON_BACKEND_SESSION_URL` (optional full URL override; defaults to `PYTHON_BACKEND_URL/session`)
 - `TRUSTED_EMAIL_DOMAINS`
 - `NEXT_PUBLIC_DEBUG_REGISTRAR_UPLOAD` (optional, default `false`)
-- `DEBUG_REGISTRAR_UPLOAD` (optional, default `false`)
-- `DEBUG_REGISTRAR_UPLOAD_MAX_JSON_BYTES` (optional, default `1048576`)
 - `CHAT_RATE_LIMIT_WINDOW_MS`
 - `CHAT_RATE_LIMIT_PER_USER`
 - `CHAT_RATE_LIMIT_PER_IP`
@@ -43,11 +41,16 @@ Create `.env.local` from `.env.example` and set:
 - `REDIS_URL`
 - `REDIS_DISABLED`
 
+The Python service lives in `backend/KChat_backend`. Browser requests use the
+frontend's own `/api` routes; those routes forward authenticated document,
+chat, and session calls to `PYTHON_BACKEND_URL`. Keep these values pointed at
+their respective frontend and unified backend origins. No frontend or deploy
+setting should target `backend/KChat_backend`.
+
 Registrar upload debugging:
 
 - Set `NEXT_PUBLIC_DEBUG_REGISTRAR_UPLOAD=true` to log full upload request payload in browser console.
-- Set `DEBUG_REGISTRAR_UPLOAD=true` to log full upload payload in the Next.js server terminal.
-- For `.json`/`.jsonl` uploads, server logs include full file text up to `DEBUG_REGISTRAR_UPLOAD_MAX_JSON_BYTES`.
+- Debug output contains document metadata. Leave this disabled for normal use.
 
 Redis-backed resilience:
 

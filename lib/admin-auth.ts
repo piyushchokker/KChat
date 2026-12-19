@@ -1,4 +1,4 @@
-import "server-only";
+﻿import "server-only";
 
 import { redirect } from "next/navigation";
 import { createAdminClient, createServerClient } from "@/lib/supabase-server";
@@ -31,7 +31,7 @@ export async function requireAuthorizedAdmin(): Promise<AdminUserRecord> {
   const appUser = await resolveAppUser(admin, authUser);
 
   const isAuthorizedAdmin =
-    appUser?.role === "admin" && appUser.is_allowed !== false;
+    appUser?.role === "admin" && appUser.is_allowed === true;
 
   if (!isAuthorizedAdmin || !appUser) {
     redirect("/admin/login?error=unauthorized");

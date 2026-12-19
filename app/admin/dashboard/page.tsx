@@ -30,6 +30,20 @@ export default async function AdminDashboardPage() {
       href: "/admin/documents",
       cta: "Open Document Management",
     },
+    {
+      key: "observability",
+      title: "Observability & Costs",
+      description: "Inspect per-user request traces, model and retrieval events, and conversation cost totals.",
+      href: "/admin/observability",
+      cta: "Open Observability",
+    },
+    {
+      key: "agent-prompts",
+      title: "Agent Prompts",
+      description: "Review and edit the instructions used by backend agents.",
+      href: "/admin/agent-prompts",
+      cta: "Manage Agent Prompts",
+    },
   ];
 
   return (
@@ -47,7 +61,7 @@ export default async function AdminDashboardPage() {
           </p>
         </div>
 
-        <div className="grid gap-4 md:grid-cols-3">
+        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
           {options.map((option) => (
             <section
               key={option.key}

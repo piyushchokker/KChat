@@ -17,18 +17,19 @@ export async function GET() {
 
   const { data, error } = await admin
     .from("users")
-    .select("*, schools(name), courses(name)")
+    .select("id, name, email, role, is_allowed, roll_number, course_code, school_code, image_url, schools(name), courses(name)")
     .eq("auth_id", user.id)
     .single();
 
-  if (error || !data) {
+  if (error || !data || data.is_allowed !== true ||
+      !["student", "registrar", "admin"].includes(data.role)) {
     return NextResponse.json(
-      { error: "User not found in database" },
-      { status: 404 }
+      { error: "Application access is not enabled" },
+      { status: data ? 403 : 404, headers: { "Cache-Control": "no-store" } }
     );
   }
 
-  return NextResponse.json(data);
+  return NextResponse.json(data, { headers: { "Cache-Control": "no-store" } });
 }
 
 /**
@@ -43,13 +44,37 @@ export async function PATCH(req: Request) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const body = await req.json();
+  let body: unknown;
+  try {
+    body = await req.json();
+  } catch {
+    return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
+  }
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return NextResponse.json({ error: "Invalid profile data" }, { status: 400 });
+  }
+
+  const admin = createAdminClient();
+  const { data: current } = await admin.from("users")
+    .select("id, role, is_allowed, school_code, course_code")
+    .eq("auth_id", user.id).maybeSingle();
+  if (!current || current.is_allowed !== true) {
+    return NextResponse.json({ error: "Application access is not enabled" }, { status: 403 });
+  }
+  if (current.role !== "student") {
+    return NextResponse.json({ error: "Only students can update this profile" }, { status: 403 });
+  }
+
   const allowedFields = ["course_code", "school_code", "name"];
-  const updates: Record<string, string> = {};
+  const updates: Record<string, string | null> = {};
 
   for (const field of allowedFields) {
-    if (body[field] !== undefined) {
-      updates[field] = body[field];
+    const value = (body as Record<string, unknown>)[field];
+    if (value !== undefined) {
+      if (typeof value !== "string" || value.length > (field === "name" ? 120 : 64)) {
+        return NextResponse.json({ error: `Invalid ${field}` }, { status: 400 });
+      }
+      updates[field] = value.trim() || null;
     }
   }
 
@@ -57,13 +82,27 @@ export async function PATCH(req: Request) {
     return NextResponse.json({ error: "No valid fields to update" }, { status: 400 });
   }
 
-  const admin = createAdminClient();
+  const nextSchool = updates.school_code === undefined ? current.school_code : updates.school_code;
+  const nextCourse = updates.course_code === undefined ? current.course_code : updates.course_code;
+  if (nextCourse && !nextSchool) {
+    return NextResponse.json({ error: "Select a school before a course" }, { status: 400 });
+  }
+  if (nextSchool) {
+    const { data: school } = await admin.from("schools").select("code")
+      .eq("code", nextSchool).maybeSingle();
+    if (!school) return NextResponse.json({ error: "Invalid school" }, { status: 400 });
+  }
+  if (nextCourse && nextSchool) {
+    const { data: course } = await admin.from("courses").select("code")
+      .eq("code", nextCourse).eq("school_code", nextSchool).maybeSingle();
+    if (!course) return NextResponse.json({ error: "Invalid course for selected school" }, { status: 400 });
+  }
 
   const { data, error } = await admin
     .from("users")
     .update(updates)
-    .eq("auth_id", user.id)
-    .select("*, schools(name), courses(name)")
+    .eq("auth_id", user.id).eq("role", "student").eq("is_allowed", true)
+    .select("id, name, email, role, is_allowed, roll_number, course_code, school_code, image_url, schools(name), courses(name)")
     .single();
 
   if (error) {
@@ -80,5 +119,5 @@ export async function PATCH(req: Request) {
     metadata: updates,
   });
 
-  return NextResponse.json(data);
+  return NextResponse.json(data, { headers: { "Cache-Control": "no-store" } });
 }

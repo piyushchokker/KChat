@@ -1,11 +1,13 @@
-import { createServerClient, createAdminClient } from "@/lib/supabase-server";
+﻿import { createServerClient, createAdminClient } from "@/lib/supabase-server";
 import { verifyStudentAccess } from "@/lib/student-auth";
+import { resolveAppUser } from "@/lib/db-user";
 import {
   extractRollNumberFromEmail,
   resolveStudentDetailsByEmail,
   upsertStudentProfileCache,
 } from "@/lib/student-details-sync";
 import { redirect } from "next/navigation";
+import { createHash } from "node:crypto";
 import StudentLayout from "@/components/layout/student-layout";
 import ChatContainer from "@/components/chatbot/chat-container";
 import StudentOnboardingModal from "@/components/forms/student-onboarding-modal";
@@ -68,27 +70,14 @@ export default async function StudentChatSessionPage(
   let existingUser: any = null;
   let syncedProfile: any = null;
   let isStudent = false;
+  let profileLookupFailed = false;
 
   try {
     const admin = createAdminClient();
 
-    const { data: existingByAuth } = await admin
-      .from("users")
-      .select("id, auth_id, role, is_allowed, image_url, roll_number, school_code, course_code")
-      .eq("auth_id", authUser.id)
-      .maybeSingle();
+    existingUser = await resolveAppUser(admin, authUser);
 
-    existingUser = existingByAuth;
-    if (!existingUser && email) {
-      const { data: existingByEmail } = await admin
-        .from("users")
-        .select("id, auth_id, role, is_allowed, image_url, roll_number, school_code, course_code")
-        .ilike("email", email)
-        .maybeSingle();
-      existingUser = existingByEmail;
-    }
-
-    if (existingUser?.is_allowed === false) {
+    if (existingUser?.is_allowed !== true) {
       isBanned = true;
     }
 
@@ -158,7 +147,7 @@ export default async function StudentChatSessionPage(
       });
     }
 
-    if (syncedProfile?.is_allowed === false) {
+    if (syncedProfile?.is_allowed !== true) {
       isBanned = true;
     }
 
@@ -189,7 +178,8 @@ export default async function StudentChatSessionPage(
             const {
               data: { publicUrl },
             } = admin.storage.from("avatars").getPublicUrl(storagePath);
-            imageUrl = `${publicUrl}?t=${Date.now()}`;
+            const photoVersion = createHash("sha256").update(photoBuffer).digest("hex").slice(0, 12);
+            imageUrl = `${publicUrl}?v=${photoVersion}`;
             await admin
               .from("users")
               .update({ image_url: imageUrl })
@@ -201,10 +191,12 @@ export default async function StudentChatSessionPage(
       }
     }
   } catch (err) {
-    console.error(
-      "[Student Sync Exception]",
-      err instanceof Error ? err.message : String(err)
-    );
+    profileLookupFailed = true;
+    console.error("[Student Sync Exception]", err instanceof Error ? err.name : "UnknownError");
+  }
+
+  if (profileLookupFailed) {
+    redirect("/student/login?error=auth_failed");
   }
 
   // Redirect banned students (must be outside try/catch because redirect() throws).

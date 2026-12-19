@@ -1,4 +1,5 @@
 import { createServerClient, createAdminClient } from "@/lib/supabase-server";
+import { getPublicAppOrigin } from "@/lib/public-origin";
 import { NextResponse } from "next/server";
 
 const DEFAULT_REDIRECT_PATH = "/student/chat";
@@ -10,35 +11,6 @@ const ALLOWED_REDIRECT_PREFIXES = [
   "/sign-in",
   "/",
 ];
-
-function resolvePublicOrigin(request: Request): string {
-  const configuredBaseUrl =
-    process.env.NEXT_PUBLIC_SITE_URL?.trim() ||
-    process.env.NEXT_PUBLIC_APP_URL?.trim() ||
-    process.env.APP_URL?.trim();
-
-  if (configuredBaseUrl) {
-    try {
-      return new URL(configuredBaseUrl).origin;
-    } catch {
-      // Ignore invalid config and fall through to request-derived origin.
-    }
-  }
-
-  const requestUrl = new URL(request.url);
-  const forwardedHost = request.headers.get("x-forwarded-host")?.split(",")[0]?.trim();
-  const forwardedProto = request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim();
-
-  if (forwardedHost) {
-    const protocol =
-      forwardedProto && (forwardedProto === "http" || forwardedProto === "https")
-        ? forwardedProto
-        : requestUrl.protocol.replace(":", "") || "https";
-    return `${protocol}://${forwardedHost}`;
-  }
-
-  return requestUrl.origin;
-}
 
 function sanitizeNextPath(rawNext: string | null): string {
   if (!rawNext) return DEFAULT_REDIRECT_PATH;
@@ -71,7 +43,13 @@ function sanitizeNextPath(rawNext: string | null): string {
  */
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
-  const origin = resolvePublicOrigin(request);
+  const origin = getPublicAppOrigin(request);
+  if (!origin) {
+    return NextResponse.json(
+      { error: "The canonical application URL is not configured" },
+      { status: 503, headers: { "Cache-Control": "no-store" } },
+    );
+  }
   const code = searchParams.get("code");
   const next = sanitizeNextPath(searchParams.get("next"));
 
@@ -118,12 +96,17 @@ export async function GET(request: Request) {
                 .update({ image_url: `${publicUrl}?t=${Date.now()}` })
                 .eq("auth_id", user.id);
               
-              console.log("[Auth Callback] Photo stored for", user.email, updateResult.error ? updateResult.error.message : "OK");
+              if (updateResult.error) {
+                console.warn("[Auth Callback] Profile photo URL update failed");
+              } else {
+                console.info("[Auth Callback] Profile photo sync complete");
+              }
             }
           }
         }
-      } catch (err) {
-        console.error("[Auth Callback] Failed to fetch profile photo:", err);
+      } catch {
+        // Provider errors may include identity data or request details. Keep logs minimal.
+        console.warn("[Auth Callback] Profile photo sync failed");
       }
 
       return NextResponse.redirect(`${origin}${next}`);

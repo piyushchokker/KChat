@@ -1,5 +1,6 @@
-import { NextResponse } from "next/server";
+﻿import { NextResponse } from "next/server";
 import { createAdminClient, createServerClient } from "@/lib/supabase-server";
+import { exactEmailPattern, hasVerifiedEmail } from "@/lib/db-user";
 
 interface RouteContext {
   params: Promise<{ id: string }>;
@@ -9,8 +10,9 @@ function normalizeText(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
 }
 
-async function resolveAuthorizedRegistrar(authId: string, email: string) {
+async function resolveAuthorizedRegistrar(authId: string, email: string, emailVerified: boolean) {
   const admin = createAdminClient();
+  if (!emailVerified) return { admin, registrar: null as null };
 
   const { data: byAuthId } = await admin
     .from("users")
@@ -20,23 +22,28 @@ async function resolveAuthorizedRegistrar(authId: string, email: string) {
 
   let registrar = byAuthId;
 
-  if (!registrar && email) {
+  if (!registrar && email && emailVerified) {
     const { data: byEmail } = await admin
       .from("users")
       .select("id, auth_id, role, is_allowed")
-      .ilike("email", email)
+      .ilike("email", exactEmailPattern(email))
       .maybeSingle();
 
     if (byEmail) {
+      if (byEmail.auth_id && byEmail.auth_id !== authId) {
+        return { admin, registrar: null as null };
+      }
       registrar = byEmail;
 
-      if (byEmail.auth_id !== authId) {
-        await admin.from("users").update({ auth_id: authId }).eq("id", byEmail.id);
+      if (!byEmail.auth_id) {
+        const { data: linked, error } = await admin.from("users").update({ auth_id: authId })
+          .eq("id", byEmail.id).is("auth_id", null).select("auth_id").maybeSingle();
+        if (error || linked?.auth_id !== authId) return { admin, registrar: null as null };
       }
     }
   }
 
-  if (!registrar || registrar.role !== "registrar" || registrar.is_allowed === false) {
+  if (!registrar || registrar.role !== "registrar" || registrar.is_allowed !== true) {
     return { admin, registrar: null };
   }
 
@@ -68,7 +75,8 @@ export async function PATCH(req: Request, context: RouteContext) {
   const normalizedEmail = (authUser.email ?? "").trim().toLowerCase();
   const { admin, registrar } = await resolveAuthorizedRegistrar(
     authUser.id,
-    normalizedEmail
+    normalizedEmail,
+    hasVerifiedEmail(authUser)
   );
 
   if (!registrar) {
@@ -234,7 +242,8 @@ export async function DELETE(_: Request, context: RouteContext) {
   const normalizedEmail = (authUser.email ?? "").trim().toLowerCase();
   const { admin, registrar } = await resolveAuthorizedRegistrar(
     authUser.id,
-    normalizedEmail
+    normalizedEmail,
+    hasVerifiedEmail(authUser)
   );
 
   if (!registrar) {

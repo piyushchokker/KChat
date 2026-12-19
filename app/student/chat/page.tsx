@@ -1,6 +1,7 @@
 import { createServerClient } from "@/lib/supabase-server";
 import { verifyStudentAccess } from "@/lib/student-auth";
 import { redirect } from "next/navigation";
+import SessionBootstrap from "./session-bootstrap";
 
 export default async function StudentChatBootstrap() {
   const supabase = await createServerClient();
@@ -22,5 +23,5 @@ export default async function StudentChatBootstrap() {
     redirect("/student/login?error=auth_failed");
   }
 
-  redirect("/api/chat/session/init");
+  return <SessionBootstrap />;
 }

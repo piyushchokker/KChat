@@ -167,7 +167,7 @@ export default function DocumentUploadForm() {
           <input
             ref={fileInputRef}
             type="file"
-            accept=".pdf,.docx,.txt,.md,.pptx,.xlsx,.csv,.json,.jsonl,.html,.xml,.doc"
+            accept=".pdf,.docx,.txt,.md,.pptx,.xlsx,.csv,.json,.jsonl,.html,.xml"
             onChange={handleFileChange}
             className="hidden"
           />

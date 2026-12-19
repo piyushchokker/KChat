@@ -1,5 +1,5 @@
-import { createAdminClient } from "@/lib/supabase-server";
-import { resolveAppUser } from "@/lib/db-user";
+﻿import { createAdminClient } from "@/lib/supabase-server";
+import { exactEmailPattern, hasVerifiedEmail, resolveAppUser } from "@/lib/db-user";
 const DEFAULT_TRUSTED_DOMAINS = ["krmangalam.edu.in", "krmu.edu.in"];
 
 type AuthUserLike = {
@@ -32,7 +32,11 @@ function getEmailDomain(email: string): string {
 }
 
 export async function verifyStudentAccess(
-  authUser: AuthUserLike
+  authUser: AuthUserLike & {
+    email_confirmed_at?: string | null;
+    app_metadata?: { provider?: string | null };
+    user_metadata?: { email_verified?: boolean };
+  }
 ): Promise<StudentAccessResult> {
   const normalizedEmail = (authUser.email ?? "").trim().toLowerCase();
   if (!normalizedEmail) {
@@ -47,8 +51,16 @@ export async function verifyStudentAccess(
     return { ok: false, reason: "domain_not_allowed" };
   }
 
+  if (!hasVerifiedEmail(authUser)) return { ok: false, reason: "not_allowed" };
+
   try {
     const admin = createAdminClient();
+    const { data: matchingEmail, error: matchingEmailError } = await admin.from("users")
+      .select("auth_id").ilike("email", exactEmailPattern(normalizedEmail)).maybeSingle();
+    if (matchingEmailError) return { ok: false, reason: "lookup_failed" };
+    if (matchingEmail?.auth_id && matchingEmail.auth_id !== authUser.id) {
+      return { ok: false, reason: "not_allowed" };
+    }
     const profile = await resolveAppUser(admin, authUser);
 
     // Allow first-time students to proceed. The chat session page will upsert profile.
@@ -56,7 +68,7 @@ export async function verifyStudentAccess(
       return { ok: true, email: normalizedEmail };
     }
 
-    if (profile.is_allowed === false) {
+    if (profile.is_allowed !== true) {
       return { ok: false, reason: "not_allowed" };
     }
 

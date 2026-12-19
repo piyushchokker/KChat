@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { createAdminClient, createServerClient } from "@/lib/supabase-server";
+import { resolveAppUser } from "@/lib/db-user";
 
 interface RouteContext {
   params: Promise<{ sessionId: string }>;
@@ -47,33 +48,8 @@ export async function GET(_req: Request, context: RouteContext) {
     return NextResponse.json({ error: "Invalid session id" }, { status: 400 });
   }
 
-  const normalizedEmail = (authUser.email ?? "").trim().toLowerCase();
-
-  const { data: byAuthId } = await admin
-    .from("users")
-    .select("id, auth_id")
-    .eq("auth_id", authUser.id)
-    .limit(1)
-    .maybeSingle();
-
-  let user = byAuthId;
-
-  if (!user && normalizedEmail) {
-    const { data: byEmail } = await admin
-      .from("users")
-      .select("id, auth_id")
-      .ilike("email", normalizedEmail)
-      .limit(1)
-      .maybeSingle();
-
-    user = byEmail;
-
-    if (user && !user.auth_id) {
-      await admin.from("users").update({ auth_id: authUser.id }).eq("id", user.id);
-    }
-  }
-
-  if (!user) {
+  const user = await resolveAppUser(admin, authUser);
+  if (!user || user.role !== "student" || user.is_allowed !== true) {
     return NextResponse.json({ error: "User not found" }, { status: 404 });
   }
 

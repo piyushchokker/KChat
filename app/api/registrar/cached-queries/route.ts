@@ -1,9 +1,11 @@
-import { NextResponse } from "next/server";
+﻿import { NextResponse } from "next/server";
 import { createAdminClient, createServerClient } from "@/lib/supabase-server";
 import { z } from "zod";
+import { exactEmailPattern, hasVerifiedEmail } from "@/lib/db-user";
 
-async function resolveAuthorizedRegistrar(authId: string, email: string) {
+async function resolveAuthorizedRegistrar(authId: string, email: string, emailVerified: boolean) {
   const admin = createAdminClient();
+  if (!emailVerified) return { admin, registrar: null as null };
 
   const { data: byAuthId } = await admin
     .from("users")
@@ -14,23 +16,28 @@ async function resolveAuthorizedRegistrar(authId: string, email: string) {
   let registrar = byAuthId;
 
   // Recover auth_id drift for existing approved registrar accounts.
-  if (!registrar && email) {
+  if (!registrar && email && emailVerified) {
     const { data: byEmail } = await admin
       .from("users")
       .select("id, auth_id, role, is_allowed")
-      .ilike("email", email)
+      .ilike("email", exactEmailPattern(email))
       .maybeSingle();
 
     if (byEmail) {
+      if (byEmail.auth_id && byEmail.auth_id !== authId) {
+        return { admin, registrar: null as null };
+      }
       registrar = byEmail;
 
-      if (byEmail.auth_id !== authId) {
-        await admin.from("users").update({ auth_id: authId }).eq("id", byEmail.id);
+      if (!byEmail.auth_id) {
+        const { data: linked, error } = await admin.from("users").update({ auth_id: authId })
+          .eq("id", byEmail.id).is("auth_id", null).select("auth_id").maybeSingle();
+        if (error || linked?.auth_id !== authId) return { admin, registrar: null as null };
       }
     }
   }
 
-  if (!registrar || registrar.role !== "registrar" || registrar.is_allowed === false) {
+  if (!registrar || registrar.role !== "registrar" || registrar.is_allowed !== true) {
     return { admin, registrar: null as null };
   }
 
@@ -57,7 +64,8 @@ export async function POST(request: Request) {
   }
 
   const normalizedEmail = (authUser.email ?? "").trim().toLowerCase();
-  const { admin, registrar } = await resolveAuthorizedRegistrar(authUser.id, normalizedEmail);
+  const { admin, registrar } = await resolveAuthorizedRegistrar(
+    authUser.id, normalizedEmail, hasVerifiedEmail(authUser));
 
   if (!registrar) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });

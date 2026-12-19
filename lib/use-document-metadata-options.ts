@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { buildFallbackFrontendMetadataOptions } from "@/lib/document-metadata-defaults";
 import type { FrontendMetadataOptions } from "@/types/document-metadata-options";
+import { backendJson } from "@/services/backend-client";
 
 type MetadataOptionsResponse = {
   options?: FrontendMetadataOptions;
@@ -31,21 +32,9 @@ export function useDocumentMetadataOptions() {
 
     const loadOptions = async () => {
       try {
-        const response = await fetch("/api/documents/metadata-options", {
-          cache: "no-store",
-          signal: controller.signal,
+        const payload = await backendJson<MetadataOptionsResponse>("/documents/metadata-options", {
+          cache: "no-store", signal: controller.signal,
         });
-
-        if (!response.ok) {
-          const payload = (await response
-            .json()
-            .catch(() => ({ error: "Failed to fetch metadata options" }))) as {
-            error?: string;
-          };
-          throw new Error(payload.error || "Failed to fetch metadata options");
-        }
-
-        const payload = (await response.json()) as MetadataOptionsResponse;
         if (isActive && payload.options) {
           setOptions(payload.options);
         }

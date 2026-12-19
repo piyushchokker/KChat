@@ -1,9 +1,10 @@
-import { createAdminClient, createServerClient } from "@/lib/supabase-server";
+﻿import { createAdminClient, createServerClient } from "@/lib/supabase-server";
 import { redirect } from "next/navigation";
 import RegistrarLayout from "@/components/layout/registrar-layout";
 import StudentManagement from "@/components/forms/student-management";
 import StudentQueryPanel from "@/components/forms/student-query-panel";
 import LoadingLinkButton from "@/components/common/loading-link-button";
+import { resolveAppUser } from "@/lib/db-user";
 
 export default async function RegistrarStudentsPage() {
   const supabase = await createServerClient();
@@ -18,32 +19,10 @@ export default async function RegistrarStudentsPage() {
   const normalizedEmail = (authUser.email ?? "").trim().toLowerCase();
   const admin = createAdminClient();
 
-  const { data: byAuthId } = await admin
-    .from("users")
-    .select("id, auth_id, role, is_allowed")
-    .eq("auth_id", authUser.id)
-    .maybeSingle();
-
-  let appUser = byAuthId;
-
-  if (!appUser && normalizedEmail) {
-    const { data: byEmail } = await admin
-      .from("users")
-      .select("id, auth_id, role, is_allowed")
-      .ilike("email", normalizedEmail)
-      .maybeSingle();
-
-    if (byEmail) {
-      appUser = byEmail;
-
-      if (byEmail.auth_id !== authUser.id) {
-        await admin.from("users").update({ auth_id: authUser.id }).eq("id", byEmail.id);
-      }
-    }
-  }
+  const appUser = await resolveAppUser(admin, authUser);
 
   const isAuthorizedRegistrar =
-    appUser?.role === "registrar" && appUser.is_allowed !== false;
+    appUser?.role === "registrar" && appUser.is_allowed === true;
 
   if (!isAuthorizedRegistrar) {
     redirect("/registrar/login?error=unauthorized");

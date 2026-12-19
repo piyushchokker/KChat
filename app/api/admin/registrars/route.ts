@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+﻿import { NextResponse } from "next/server";
 import { createAdminClient, createServerClient } from "@/lib/supabase-server";
 
 function sanitizeSearch(value: string): string {
@@ -28,7 +28,7 @@ export async function GET(req: Request) {
     .eq("auth_id", authUser.id)
     .maybeSingle();
 
-  if (!actor || actor.role !== "admin" || actor.is_allowed === false) {
+  if (!actor || actor.role !== "admin" || actor.is_allowed !== true) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 

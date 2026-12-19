@@ -14,6 +14,21 @@ function getEmailDomain(email: string): string {
   return email.slice(at + 1).toLowerCase();
 }
 
+function getExpectedOrigin(request: NextRequest): string {
+  const configured =
+    process.env.NEXT_PUBLIC_SITE_URL?.trim() ||
+    process.env.NEXT_PUBLIC_APP_URL?.trim() ||
+    process.env.APP_URL?.trim();
+  if (configured) {
+    try {
+      return new URL(configured).origin;
+    } catch {
+      return "";
+    }
+  }
+  return request.nextUrl.origin;
+}
+
 export async function proxy(request: NextRequest) {
   let supabaseResponse = NextResponse.next({ request });
   const { pathname } = request.nextUrl;
@@ -32,7 +47,9 @@ export async function proxy(request: NextRequest) {
     } catch {
       sourceOrigin = "";
     }
-    if (!sourceOrigin || sourceOrigin !== request.nextUrl.origin) {
+    const sameOriginNavigation =
+      !sourceOrigin && request.headers.get("sec-fetch-site") === "same-origin";
+    if (sourceOrigin ? sourceOrigin !== getExpectedOrigin(request) : !sameOriginNavigation) {
       return NextResponse.json({ error: "Forbidden origin" }, { status: 403 });
     }
   }
